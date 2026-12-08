@@ -1,0 +1,19 @@
+name: Runner smoke
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 --version
+          f=$(mktemp)
+          trap 'rm -f "$f"' EXIT
+          printf '%s\n' 'synthetic-smoke' > "$f"
+          test "$(cat "$f")" = synthetic-smoke
+          echo 'Runner smoke passed'
