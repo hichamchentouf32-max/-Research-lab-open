@@ -1,0 +1,36 @@
+name: Synthetic SQLite crash recovery
+on:
+  push:
+    paths:
+      - '.github/workflows/sqlite-recovery-smoke.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify committed and interrupted transactions
+        run: |
+          python3 - <<'PY'
+          import sqlite3, tempfile, subprocess, sys
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as d:
+              p = str(Path(d) / 'synthetic.db')
+              for mode in ('DELETE', 'WAL'):
+                  with sqlite3.connect(p) as c:
+                      c.execute('PRAGMA journal_mode=' + mode)
+                      c.execute('CREATE TABLE IF NOT EXISTS state (value INTEGER)')
+                      c.execute('DELETE FROM state')
+                      c.execute('INSERT INTO state VALUES (1)')
+                  c.close()
+                  for commit, expected in [(False, 1), (True, 2)]:
+                      script = 'import sqlite3, os, sys; c=sqlite3.connect(sys.argv[1]); c.execute("PRAGMA synchronous=FULL"); c.execute("UPDATE state SET value=2"); ' + ('c.commit(); ' if commit else '') + 'os._exit(17)'
+                      result = subprocess.run([sys.executable, '-c', script, p])
+                      assert result.returncode == 17
+                      with sqlite3.connect(p) as c:
+                          assert c.execute('SELECT value FROM state').fetchone() == (expected,)
+                          assert c.execute('PRAGMA integrity_check').fetchone() == ('ok',)
+                      c.close()
+                  print(mode, 'PASS')
+          PY
