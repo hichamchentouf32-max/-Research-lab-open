@@ -1,0 +1,35 @@
+name: Synthetic TPM counter
+on:
+  push:
+    paths:
+      - '.github/workflows/tpm-counter-smoke.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  counter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y swtpm tpm2-tools
+      - name: Verify monotonic increments
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d)
+          trap 'if test -f "$state/pid"; then kill "$(cat "$state/pid")" 2>/dev/null || true; fi; rm -rf "$state"' EXIT
+          swtpm socket --tpm2 --tpmstate dir="$state" --server type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init --pid file="$state/pid" --daemon
+          export TPM2TOOLS_TCTI=swtpm:host=127.0.0.1,port=2321
+          tpm2_startup -c
+          tpm2_nvdefine 0x1500017 -C o -s 8 -a 'ownerread|ownerwrite|nt=counter'
+          for i in 1 2 3; do
+            tpm2_nvincrement 0x1500017 -C o
+            tpm2_nvread 0x1500017 -C o -s 8 -o "$state/count$i"
+          done
+          python3 - "$state" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          values = [int.from_bytes((p / f'count{i}').read_bytes(), 'big') for i in (1,2,3)]
+          assert values[1] == values[0] + 1 and values[2] == values[1] + 1, values
+          print('Synthetic monotonic counter PASS', values)
+          PY
