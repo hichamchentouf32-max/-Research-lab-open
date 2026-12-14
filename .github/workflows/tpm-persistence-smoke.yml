@@ -1,0 +1,36 @@
+name: Synthetic TPM persistence
+on:
+  push:
+    paths:
+      - '.github/workflows/tpm-persistence-smoke.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  persistence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y swtpm tpm2-tools
+      - name: Verify persistent synthetic NV data
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d)
+          trap 'if test -f "$state/pid"; then kill "$(cat "$state/pid")" 2>/dev/null || true; fi; rm -rf "$state"' EXIT
+          export TPM2TOOLS_TCTI=swtpm:host=127.0.0.1,port=2321
+          start() {
+            swtpm socket --tpm2 --tpmstate dir="$state" --server type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init --pid file="$state/pid" --daemon
+            tpm2_startup -c
+          }
+          start
+          printf 'test' > "$state/input"
+          tpm2_nvdefine 0x1500016 -C o -s 4 -a 'ownerread|ownerwrite'
+          tpm2_nvwrite 0x1500016 -C o -i "$state/input"
+          tpm2_shutdown -c
+          pid=$(cat "$state/pid")
+          kill "$pid"
+          for i in $(seq 1 50); do if ! kill -0 "$pid" 2>/dev/null; then break; fi; sleep .1; done
+          start
+          tpm2_nvread 0x1500016 -C o -s 4 -o "$state/output"
+          cmp "$state/input" "$state/output"
+          echo 'Synthetic NV persistence PASS'
