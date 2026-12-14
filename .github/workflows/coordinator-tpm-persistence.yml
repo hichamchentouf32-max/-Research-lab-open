@@ -1,0 +1,63 @@
+name: Independent synthetic TPM persistence
+on:
+  push:
+    branches: ['coordinator/synthetic-tpm-smoke']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  persistence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm tpm2-tools
+      - name: Verify counter persistence across clean restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          pid=''
+          cleanup() {
+            if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+            rm -rf "$d"
+          }
+          trap cleanup EXIT
+          mkdir "$d/state"
+          export TPM2TOOLS_TCTI="swtpm:path=$d/tpm.sock"
+          start() {
+            swtpm socket --tpm2 --tpmstate dir="$d/state" --server type=unixio,path="$d/tpm.sock" --ctrl type=unixio,path="$d/tpm.sock.ctrl" --flags not-need-init &
+            pid=$!
+            for i in {1..50}; do
+              if [[ -S "$d/tpm.sock" && -S "$d/tpm.sock.ctrl" ]]; then break; fi
+              sleep 0.1
+            done
+            tpm2_startup -c
+          }
+          start
+          tpm2_nvdefine 0x1500016 -C o -s 8 -a 'ownerread|ownerwrite|nt=counter'
+          tpm2_nvincrement 0x1500016 -C o
+          tpm2_nvread 0x1500016 -C o -s 8 -o "$d/before"
+          tpm2_shutdown -c
+          kill "$pid"
+          wait "$pid" || true
+          pid=''
+          rm -f "$d/tpm.sock" "$d/tpm.sock.ctrl"
+          start
+          tpm2_nvread 0x1500016 -C o -s 8 -o "$d/after"
+          cmp "$d/before" "$d/after"
+          tpm2_nvincrement 0x1500016 -C o
+          tpm2_nvread 0x1500016 -C o -s 8 -o "$d/next"
+          python3 - "$d" <<'PY'
+          import pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          def counter(name):
+              data = (root / name).read_bytes()
+              assert len(data) == 8
+              return int.from_bytes(data, 'big')
+          assert counter('before') == counter('after')
+          assert counter('next') == counter('after') + 1
+          print('PASS: clean restart persistence and monotonic increment')
+          PY
