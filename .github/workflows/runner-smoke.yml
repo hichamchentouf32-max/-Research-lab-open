@@ -1,5 +1,8 @@
 name: Runner smoke
 on:
+  push:
+    paths:
+      - '.github/workflows/runner-smoke.yml'
   workflow_dispatch:
 permissions: {}
 jobs:
