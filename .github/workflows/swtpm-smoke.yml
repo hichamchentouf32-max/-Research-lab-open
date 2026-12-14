@@ -1,0 +1,27 @@
+name: Software TPM environment
+on:
+  push:
+    paths:
+      - '.github/workflows/swtpm-smoke.yml'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  swtpm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install public dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y swtpm tpm2-tools
+      - name: Check software TPM capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d)
+          swtpm socket --tpm2 --tpmstate dir="$state" --server type=tcp,port=2321 --ctrl type=tcp,port=2322 --flags not-need-init --pid file="$state/pid" --daemon
+          trap 'kill "$(cat "$state/pid")" || true; rm -rf "$state"' EXIT
+          export TPM2TOOLS_TCTI=swtpm:host=127.0.0.1,port=2321
+          tpm2_startup -c
+          tpm2_getcap properties-fixed
+          tpm2_selftest --fulltest
