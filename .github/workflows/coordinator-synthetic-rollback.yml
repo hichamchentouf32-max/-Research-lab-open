@@ -1,0 +1,46 @@
+name: Synthetic rollback rejection
+on:
+  push:
+    branches: [experiment/coordinator-rollback-20261216]
+permissions:
+  contents: read
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify independent synthetic version guard
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import sqlite3, tempfile, unittest
+          from pathlib import Path
+
+          def accept(candidate, trusted_floor):
+              return type(candidate) is int and candidate >= 0 and candidate >= trusted_floor
+
+          class GuardTests(unittest.TestCase):
+              def test_stale_snapshot(self):
+                  with tempfile.TemporaryDirectory() as d:
+                      path = Path(d) / "state.db"
+                      with sqlite3.connect(path) as db:
+                          db.execute("CREATE TABLE state(version INTEGER)")
+                          db.execute("INSERT INTO state VALUES (1)")
+                      snapshot = path.read_bytes()
+                      with sqlite3.connect(path) as db:
+                          db.execute("UPDATE state SET version=2")
+                      trusted_floor = 2
+                      path.write_bytes(snapshot)
+                      with sqlite3.connect(path) as db:
+                          restored = db.execute("SELECT version FROM state").fetchone()[0]
+                      self.assertEqual(restored, 1)
+                      self.assertFalse(accept(restored, trusted_floor))
+              def test_current(self):
+                  self.assertTrue(accept(2, 2))
+              def test_newer(self):
+                  self.assertTrue(accept(3, 2))
+              def test_invalid(self):
+                  for value in (-1, None, "2", True):
+                      self.assertFalse(accept(value, 2))
+
+          unittest.main(verbosity=2)
+          PY
