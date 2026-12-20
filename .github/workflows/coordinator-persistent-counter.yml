@@ -14,4 +14,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Run synthetic tests
-        run: python3 -m unittest discover -s experiments/coordinator_persistent_counter -v
+        shell: bash
+        env:
+          PYTHONWARNINGS: always::ResourceWarning
+          PYTHONTRACEMALLOC: "5"
+        run: |
+          set -o pipefail
+          python3 --version
+          python3 -m unittest discover -s experiments/coordinator_persistent_counter -v 2>&1 | tee "$RUNNER_TEMP/counter-tests.log"
+          if grep -q 'ResourceWarning:' "$RUNNER_TEMP/counter-tests.log"; then
+            echo "::error::ResourceWarning detected in synthetic tests"
+            exit 1
+          fi
