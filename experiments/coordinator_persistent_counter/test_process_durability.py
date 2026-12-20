@@ -1,5 +1,6 @@
 """Independent SQLite durability checks using only temporary synthetic data."""
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ if mode == 'increment':
     for _ in range(25):
         with db:
             db.execute('UPDATE counter SET n=n+1')
+    db.close()
 else:
     db.execute('BEGIN IMMEDIATE')
     db.execute('UPDATE counter SET n=n+1')
@@ -28,16 +30,14 @@ class ProcessDurabilityTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = str(Path(self.tmp.name) / 'counter.db')
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('CREATE TABLE counter(n INTEGER NOT NULL)')
             db.execute('INSERT INTO counter VALUES (0)')
-        db.close()
 
     def read(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
             value = db.execute('SELECT n FROM counter').fetchone()[0]
-        db.close()
         return value
 
     def worker(self, mode):
