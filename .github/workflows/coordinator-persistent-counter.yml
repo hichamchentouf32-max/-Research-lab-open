@@ -1,0 +1,17 @@
+name: Synthetic persistent counter
+on:
+  push:
+    branches:
+      - experiment/coordinator-persistent-counter-20261217
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run synthetic tests
+        run: python3 -m unittest discover -s experiments/coordinator_persistent_counter -v
